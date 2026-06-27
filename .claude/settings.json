@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-Content \"e:\\\\xampp82\\\\htdocs\\\\transcribe\\\\transkrip_meeting.txt\" -ErrorAction SilentlyContinue)",
+      "Bash(Get-Item \"e:\\\\xampp82\\\\htdocs\\\\transcribe\\\\zoom_meeting.wav\" -ErrorAction SilentlyContinue)",
+      "Bash(Select-Object Name, Length, LastWriteTime)",
+      "PowerShell(if \\(-not \\(Test-Path \"e:\\\\xampp82\\\\htdocs\\\\transcribe\\\\templates\"\\)\\) { New-Item -ItemType Directory \"e:\\\\xampp82\\\\htdocs\\\\transcribe\\\\templates\" })",
+      "PowerShell(pip install mysql-connector-python 2>&1)",
+      "PowerShell(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>$null)",
+      "PowerShell(if \\(-not $?\\) { \"NO_NVIDIA_GPU\" })",
+      "PowerShell(python -c \"import ctranslate2; print\\('ctranslate2', ctranslate2.__version__\\); print\\('CUDA devices:', ctranslate2.get_cuda_device_count\\(\\)\\)\")"
+    ]
+  }
+}

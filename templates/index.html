@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Live Transcribe</title>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', sans-serif; background: #0f1117; color: #e2e8f0; min-height: 100vh; }
+
+  header {
+    background: #1a1d27;
+    border-bottom: 1px solid #2d3148;
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  header h1 { font-size: 1.2rem; font-weight: 600; color: #a78bfa; }
+  .badge {
+    font-size: 0.7rem;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #2d3148;
+    color: #94a3b8;
+  }
+  .badge.live { background: #dc2626; color: #fff; animation: pulse 1.5s infinite; }
+
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.5} }
+
+  .container { max-width: 900px; margin: 0 auto; padding: 24px; }
+
+  .card {
+    background: #1a1d27;
+    border: 1px solid #2d3148;
+    border-radius: 12px;
+    padding: 20px;
+    margin-bottom: 16px;
+  }
+  .card h2 { font-size: 0.85rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 12px; }
+
+  select {
+    width: 100%;
+    padding: 10px 14px;
+    background: #0f1117;
+    border: 1px solid #2d3148;
+    border-radius: 8px;
+    color: #e2e8f0;
+    font-size: 0.9rem;
+  }
+  select:focus { outline: none; border-color: #a78bfa; }
+
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+
+  button {
+    padding: 10px 20px;
+    border-radius: 8px;
+    border: none;
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.2s;
+  }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button:hover:not(:disabled) { opacity: 0.85; }
+
+  #btn-start { background: #7c3aed; color: #fff; }
+  #btn-stop  { background: #dc2626; color: #fff; }
+  #btn-summary { background: #0ea5e9; color: #fff; }
+  #btn-clear { background: #374151; color: #e2e8f0; }
+
+  #status-bar {
+    font-size: 0.8rem;
+    color: #64748b;
+    padding: 8px 0 0;
+  }
+  #status-bar.error { color: #f87171; }
+
+  #record-progress {
+    display: none;
+    margin-top: 12px;
+    gap: 8px;
+  }
+  #progress-bar {
+    width: 100%;
+    height: 6px;
+    background: #2d3148;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  #progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #7c3aed, #a78bfa);
+    width: 0%;
+    transition: width 0.1s linear;
+  }
+  #progress-label {
+    font-size: 0.75rem;
+    color: #94a3b8;
+  }
+
+  #transcript-box {
+    min-height: 200px;
+    max-height: 380px;
+    overflow-y: auto;
+    background: #0f1117;
+    border: 1px solid #2d3148;
+    border-radius: 8px;
+    padding: 16px;
+    font-size: 0.95rem;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  #transcript-box .placeholder { color: #4b5563; font-style: italic; }
+  .new-chunk { color: #a78bfa; }
+
+  #summary-box {
+    min-height: 120px;
+    background: #0f1117;
+    border: 1px solid #2d3148;
+    border-radius: 8px;
+    padding: 16px;
+    font-size: 0.9rem;
+    line-height: 1.7;
+    white-space: pre-wrap;
+  }
+  #summary-box .placeholder { color: #4b5563; font-style: italic; }
+
+  .tag-loopback {
+    font-size: 0.7rem;
+    background: #065f46;
+    color: #6ee7b7;
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-left: 6px;
+  }
+
+  /* History panel */
+  #history-list { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .history-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    background: #0f1117;
+    border: 1px solid #2d3148;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color 0.15s;
+  }
+  .history-item:hover { border-color: #a78bfa; }
+  .history-item .hi-title { flex: 1; font-size: 0.88rem; color: #e2e8f0; }
+  .history-item .hi-date { font-size: 0.75rem; color: #64748b; white-space: nowrap; }
+  .history-item .hi-badges { display: flex; gap: 4px; }
+  .hi-badge {
+    font-size: 0.65rem;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .hi-badge.transcript { background: #1e3a5f; color: #7dd3fc; }
+  .hi-badge.summary    { background: #3b2060; color: #d8b4fe; }
+  .hi-del {
+    padding: 3px 7px;
+    background: #3f1515;
+    color: #f87171;
+    border: none;
+    border-radius: 5px;
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+  .hi-del:hover { background: #7f1d1d; }
+  #history-empty { color: #4b5563; font-style: italic; font-size: 0.88rem; }
+  .save-indicator { font-size: 0.75rem; color: #34d399; margin-left: auto; display: none; }
+  .save-indicator.show { display: inline; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Live Transcribe</h1>
+  <span id="live-badge" class="badge">IDLE</span>
+</header>
+
+<div class="container">
+
+  <!-- Device selector -->
+  <div class="card">
+    <h2>Audio Device</h2>
+    <select id="device-select">
+      <option value="">Memuat daftar device...</option>
+    </select>
+    <div class="controls">
+      <button id="btn-start">▶ Mulai</button>
+      <button id="btn-stop" disabled>■ Stop</button>
+      <button id="btn-clear">✕ Hapus</button>
+    </div>
+    <div id="status-bar">Pilih device lalu klik Mulai.</div>
+    <div id="record-progress">
+      <div id="progress-bar">
+        <div id="progress-fill"></div>
+      </div>
+      <div id="progress-label">Menunggu suara...</div>
+    </div>
+  </div>
+
+  <!-- Transcript -->
+  <div class="card">
+    <h2>Transkrip Real-Time</h2>
+    <div id="transcript-box">
+      <span class="placeholder">Transkrip akan muncul di sini secara real-time...</span>
+    </div>
+  </div>
+
+  <!-- Summary -->
+  <div class="card">
+    <h2>Summary AI (Gemini)</h2>
+    <button id="btn-summary" style="margin-bottom:12px">✦ Buat Summary</button>
+    <div id="summary-box">
+      <span class="placeholder">Summary akan muncul di sini setelah lo klik "Buat Summary"...</span>
+    </div>
+  </div>
+
+  <!-- History -->
+  <div class="card">
+    <h2 style="display:flex;align-items:center;gap:10px">
+      Riwayat Session
+      <span id="save-indicator" class="save-indicator">✓ Tersimpan</span>
+      <button id="btn-refresh-history" style="margin-left:auto;padding:4px 10px;font-size:0.75rem;background:#1e293b;color:#94a3b8;border:1px solid #2d3148;border-radius:6px;cursor:pointer;">↻ Refresh</button>
+    </h2>
+    <ul id="history-list">
+      <li id="history-empty">Memuat riwayat...</li>
+    </ul>
+  </div>
+
+</div>
+
+<script>
+const socket = io();
+
+const btnStart   = document.getElementById('btn-start');
+const btnStop    = document.getElementById('btn-stop');
+const btnSummary = document.getElementById('btn-summary');
+const btnClear   = document.getElementById('btn-clear');
+const deviceSel  = document.getElementById('device-select');
+const statusBar  = document.getElementById('status-bar');
+const txBox      = document.getElementById('transcript-box');
+const sumBox     = document.getElementById('summary-box');
+const liveBadge  = document.getElementById('live-badge');
+const historyList   = document.getElementById('history-list');
+const historyEmpty  = document.getElementById('history-empty');
+const saveIndicator = document.getElementById('save-indicator');
+const recordProgress = document.getElementById('record-progress');
+const progressFill   = document.getElementById('progress-fill');
+const progressLabel  = document.getElementById('progress-label');
+const btnRefresh    = document.getElementById('btn-refresh-history');
+
+// Load devices on page load
+fetch('/devices')
+  .then(r => r.json())
+  .then(devices => {
+    deviceSel.innerHTML = '';
+    devices.forEach(d => {
+      const opt = document.createElement('option');
+      opt.value = d.index;
+      const tag = d.is_loopback ? ' [LOOPBACK - Capture Speaker]' : '';
+      opt.textContent = `[${d.index}] ${d.name}${tag}`;
+      if (d.is_loopback) opt.style.color = '#6ee7b7';
+      deviceSel.appendChild(opt);
+    });
+  });
+
+btnStart.addEventListener('click', () => {
+  const idx = deviceSel.value;
+  if (idx === '') return;
+  socket.emit('start', { device_index: idx });
+  btnStart.disabled = true;
+  btnStop.disabled  = false;
+  liveBadge.textContent = 'LIVE';
+  liveBadge.className   = 'badge live';
+  recordProgress.style.display = 'flex';
+  recordProgress.style.flexDirection = 'column';
+  recordProgress.style.gap = '8px';
+});
+
+btnStop.addEventListener('click', () => {
+  socket.emit('stop');
+  btnStart.disabled = false;
+  btnStop.disabled  = true;
+  liveBadge.textContent = 'IDLE';
+  liveBadge.className   = 'badge';
+  recordProgress.style.display = 'none';
+});
+
+btnSummary.addEventListener('click', () => {
+  sumBox.innerHTML = '<span class="placeholder">Memproses summary...</span>';
+  socket.emit('get_summary');
+});
+
+btnClear.addEventListener('click', () => {
+  socket.emit('clear');
+  txBox.innerHTML  = '<span class="placeholder">Transkrip akan muncul di sini secara real-time...</span>';
+  sumBox.innerHTML = '<span class="placeholder">Summary akan muncul di sini setelah lo klik "Buat Summary"...</span>';
+});
+
+socket.on('transcript_chunk', ({ text, full }) => {
+  if (!full) {
+    txBox.innerHTML = '<span class="placeholder">Transkrip akan muncul di sini secara real-time...</span>';
+    return;
+  }
+  // Show full transcript, highlight latest chunk
+  txBox.innerHTML = escHtml(full.slice(0, full.length - text.length - 1))
+    + '<span class="new-chunk">' + escHtml(' ' + text) + '</span>';
+  txBox.scrollTop = txBox.scrollHeight;
+});
+
+socket.on('status', ({ msg, error }) => {
+  statusBar.textContent = msg;
+  statusBar.className   = error ? 'error' : '';
+});
+
+socket.on('summary_result', ({ text, error }) => {
+  sumBox.innerHTML = error
+    ? `<span style="color:#f87171">${escHtml(text)}</span>`
+    : escHtml(text).replace(/\n/g, '<br>');
+});
+
+socket.on('session_saved', () => {
+  showSaveIndicator();
+  loadHistory();
+});
+
+socket.on('recording_tick', ({ chunk_sec, max_sec }) => {
+  const pct = Math.min((chunk_sec / max_sec) * 100, 100);
+  progressFill.style.width = pct + '%';
+  if (chunk_sec === 0) {
+    progressLabel.textContent = 'Menunggu suara...';
+  } else {
+    progressLabel.textContent = `Buffer: ${chunk_sec} dtk (flush saat jeda atau maks ${max_sec} dtk)`;
+  }
+});
+
+function escHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── History ──────────────────────────────────────────────
+
+function showSaveIndicator() {
+  saveIndicator.classList.add('show');
+  setTimeout(() => saveIndicator.classList.remove('show'), 3000);
+}
+
+function loadHistory() {
+  fetch('/sessions')
+    .then(r => r.json())
+    .then(sessions => {
+      historyList.innerHTML = '';
+      if (!sessions.length) {
+        historyList.innerHTML = '<li id="history-empty" style="color:#4b5563;font-style:italic;font-size:.88rem;">Belum ada session yang tersimpan.</li>';
+        return;
+      }
+      sessions.forEach(s => {
+        const li = document.createElement('li');
+        li.className = 'history-item';
+        li.innerHTML = `
+          <div class="hi-title">${escHtml(s.title || 'Session')}</div>
+          <div class="hi-badges">
+            ${s.has_transcript ? '<span class="hi-badge transcript">Transkrip</span>' : ''}
+            ${s.has_summary    ? '<span class="hi-badge summary">Summary</span>'    : ''}
+          </div>
+          <div class="hi-date">${escHtml(s.created_at)}</div>
+          <button class="hi-del" data-id="${s.id}" title="Hapus">✕</button>
+        `;
+        li.addEventListener('click', (e) => {
+          if (e.target.closest('.hi-del')) return;
+          loadSession(s.id);
+        });
+        li.querySelector('.hi-del').addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (confirm(`Hapus session "${s.title}"?`)) deleteSession(s.id, li);
+        });
+        historyList.appendChild(li);
+      });
+    })
+    .catch(() => {
+      historyList.innerHTML = '<li style="color:#f87171;font-size:.85rem;">Gagal memuat riwayat. Pastikan MySQL aktif.</li>';
+    });
+}
+
+function loadSession(id) {
+  fetch(`/sessions/${id}`)
+    .then(r => r.json())
+    .then(s => {
+      if (s.transcript) {
+        txBox.innerHTML = escHtml(s.transcript);
+        txBox.scrollTop = txBox.scrollHeight;
+      } else {
+        txBox.innerHTML = '<span class="placeholder">Session ini tidak punya transkrip.</span>';
+      }
+      if (s.summary) {
+        sumBox.innerHTML = escHtml(s.summary).replace(/\n/g, '<br>');
+      } else {
+        sumBox.innerHTML = '<span class="placeholder">Session ini belum punya summary.</span>';
+      }
+      statusBar.textContent = `Menampilkan: ${s.title} (${s.created_at})`;
+    });
+}
+
+function deleteSession(id, el) {
+  fetch(`/sessions/${id}`, { method: 'DELETE' })
+    .then(() => el.remove());
+}
+
+btnRefresh.addEventListener('click', loadHistory);
+
+// Load history on page open
+loadHistory();
+</script>
+</body>
+</html>

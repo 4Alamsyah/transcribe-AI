@@ -1,0 +1,25 @@
+# Environment variables (jangan pernah di-commit!)
+.env
+
+# Audio & output files
+*.wav
+transkrip_meeting.txt
+summary_meeting.md
+
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual environment
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+
+# Model cache Whisper / HuggingFace
+models/
