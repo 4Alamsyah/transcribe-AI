@@ -25,16 +25,21 @@ def init_db():
     )
     cur.execute("USE transcribe_app")
     cur.execute("""
-        CREATE TABLE IF NOT EXISTS sessions (
+        CREATE TABLE IF NOT EXISTS meeting_sessions (
             id          INT AUTO_INCREMENT PRIMARY KEY,
             title       VARCHAR(255),
             transcript  LONGTEXT,
             summary     LONGTEXT,
+            qa_log      LONGTEXT,
             device_name VARCHAR(255),
             created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
         )
     """)
+    try:
+        cur.execute("ALTER TABLE meeting_sessions ADD COLUMN qa_log LONGTEXT")
+    except mysql.connector.Error:
+        pass  # kolom sudah ada (DB dibuat sebelum fitur Q&A ditambahkan)
     conn.commit()
     cur.close()
     conn.close()
@@ -44,7 +49,7 @@ def create_session(title, device_name=""):
     conn = _conn()
     cur = conn.cursor()
     cur.execute(
-        "INSERT INTO sessions (title, transcript, summary, device_name) VALUES (%s, %s, %s, %s)",
+        "INSERT INTO meeting_sessions (title, transcript, summary, device_name) VALUES (%s, %s, %s, %s)",
         (title, "", "", device_name)
     )
     conn.commit()
@@ -59,7 +64,7 @@ def update_transcript(session_id, transcript):
         return
     conn = _conn()
     cur = conn.cursor()
-    cur.execute("UPDATE sessions SET transcript = %s WHERE id = %s", (transcript, session_id))
+    cur.execute("UPDATE meeting_sessions SET transcript = %s WHERE id = %s", (transcript, session_id))
     conn.commit()
     cur.close()
     conn.close()
@@ -70,7 +75,18 @@ def update_summary(session_id, summary):
         return
     conn = _conn()
     cur = conn.cursor()
-    cur.execute("UPDATE sessions SET summary = %s WHERE id = %s", (summary, session_id))
+    cur.execute("UPDATE meeting_sessions SET summary = %s WHERE id = %s", (summary, session_id))
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
+def update_qa(session_id, qa_json):
+    if not session_id:
+        return
+    conn = _conn()
+    cur = conn.cursor()
+    cur.execute("UPDATE meeting_sessions SET qa_log = %s WHERE id = %s", (qa_json, session_id))
     conn.commit()
     cur.close()
     conn.close()
@@ -82,8 +98,9 @@ def list_sessions():
     cur.execute("""
         SELECT id, title, device_name, created_at,
                (transcript IS NOT NULL AND transcript != '') AS has_transcript,
-               (summary    IS NOT NULL AND summary    != '') AS has_summary
-        FROM sessions
+               (summary    IS NOT NULL AND summary    != '') AS has_summary,
+               (qa_log     IS NOT NULL AND qa_log     != '') AS has_qa
+        FROM meeting_sessions
         ORDER BY created_at DESC
         LIMIT 50
     """)
@@ -99,7 +116,7 @@ def list_sessions():
 def get_session(session_id):
     conn = _conn()
     cur = conn.cursor(dictionary=True)
-    cur.execute("SELECT * FROM sessions WHERE id = %s", (session_id,))
+    cur.execute("SELECT * FROM meeting_sessions WHERE id = %s", (session_id,))
     row = cur.fetchone()
     cur.close()
     conn.close()
@@ -113,7 +130,7 @@ def get_session(session_id):
 def delete_session(session_id):
     conn = _conn()
     cur = conn.cursor()
-    cur.execute("DELETE FROM sessions WHERE id = %s", (session_id,))
+    cur.execute("DELETE FROM meeting_sessions WHERE id = %s", (session_id,))
     conn.commit()
     cur.close()
     conn.close()

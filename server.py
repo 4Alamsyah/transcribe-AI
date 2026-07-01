@@ -10,6 +10,7 @@ os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 import threading
 import queue
 import re
+import json
 from datetime import datetime
 import numpy as np
 import soundcard as sc
@@ -25,7 +26,7 @@ socketio = SocketIO(app, cors_allowed_origins="*", async_mode="threading")
 SAMPLE_RATE = 16000
 BLOCK        = SAMPLE_RATE // 2       # 0.5-detik per block
 MIN_CHUNK    = SAMPLE_RATE * 2        # minimal 2 dtk sebelum bisa flush
-MAX_CHUNK    = SAMPLE_RATE * 10       # paksa flush di 10 dtk (fallback)
+MAX_CHUNK    = SAMPLE_RATE * 3       # paksa flush di 10 dtk (fallback)
 SILENCE_RMS  = 0.020                  # block dianggap hening jika RMS < ini
 SILENCE_N    = 3                      # 3 block hening berturut (~1.5 dtk) → flush
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -67,6 +68,8 @@ is_recording = False
 full_transcript = ""
 record_thread = None
 current_session_id = None
+qa_history = []  # riwayat pertanyaan & jawaban untuk session berjalan
+qa_marker = 0  # posisi terakhir full_transcript yang sudah "ditanyakan" ke AI
 audio_queue = queue.Queue()  # antrian audio dari perekam → transkriber
 
 
@@ -76,7 +79,8 @@ def get_devices():
 
 
 WHISPER_OPTIONS = {
-    "language": "id",
+    # tanpa "language" -> Whisper auto-detect bahasa tiap chunk (jangan dipaksa "id",
+    # supaya chunk berbahasa lain / campuran istilah asing tidak ikut "diterjemahkan" jadi Indonesia)
     "beam_size": 5,                      # GPU 7x lebih cepat dari realtime → pilih akurasi
     "best_of": 5,
     "vad_filter": True,                  # buang bagian sunyi/noise sebelum transkrip
@@ -86,7 +90,6 @@ WHISPER_OPTIONS = {
     "log_prob_threshold": -0.8,          # buang segmen dengan confidence rendah
     "compression_ratio_threshold": 2.4,  # buang segmen yang teksnya berulang-ulang
     "temperature": 0.0,                  # deterministik, tanpa retry fallback
-    "initial_prompt": "Berikut transkrip meeting dalam Bahasa Indonesia.",
 }
 
 # Frasa halusinasi khas Whisper (outro YouTube) — dibuang kalau muncul
@@ -119,7 +122,8 @@ def is_hallucination(text):
 def transcribe_chunk(audio_data):
     # Langsung kasih numpy array float32 mono ke Whisper — tanpa tulis/baca file WAV
     audio = np.asarray(audio_data, dtype=np.float32).flatten()
-    segments, _ = whisper_model.transcribe(audio, **WHISPER_OPTIONS)
+    segments, info = whisper_model.transcribe(audio, **WHISPER_OPTIONS)
+    print(f"[lang] {info.language} ({info.language_probability:.0%})")
     kept = []
     for seg in segments:
         if seg.no_speech_prob >= 0.6:
@@ -240,6 +244,36 @@ Transkrip:
         socketio.emit("summary_result", {"text": f"Gagal buat summary: {e}", "error": True})
 
 
+def _save_qa_and_emit(question, answer):
+    global qa_history, current_session_id
+    entry = {"question": question, "answer": answer, "ts": datetime.now().strftime("%H:%M:%S")}
+    qa_history.append(entry)
+    db.update_qa(current_session_id, json.dumps(qa_history, ensure_ascii=False))
+    socketio.emit("qa_result", entry)
+    socketio.emit("session_saved", {"id": current_session_id, "type": "qa"})
+
+
+def handle_question(question, context_text=""):
+    """Manual: minta Gemini bikin draft jawaban untuk pertanyaan yang diketik user (selalu dijawab)."""
+    try:
+        client = genai.Client(api_key=GEMINI_API_KEY)
+        context_tail = context_text[-1500:]
+        prompt = f"""You are helping a candidate who is currently in a live job interview.
+The interviewer's question may be in Indonesian, English, or a mix of both — regardless of the question's language, write your answer in English.
+Give a short draft answer (max 150 words), clear, structured, and confident. Use the previous conversation context if relevant.
+
+Previous conversation context:
+{context_tail}
+
+Interviewer's question:
+{question}"""
+        response = client.models.generate_content(model="gemini-2.5-flash", contents=prompt)
+        answer = response.text
+    except Exception as e:
+        answer = f"Gagal membuat jawaban: {e}"
+    _save_qa_and_emit(question, answer)
+
+
 # ───── Routes ─────
 
 @app.route("/")
@@ -275,10 +309,12 @@ def sessions_delete(sid):
 
 @socketio.on("start")
 def handle_start(data):
-    global is_recording, full_transcript, record_thread, current_session_id
+    global is_recording, full_transcript, record_thread, current_session_id, qa_history, qa_marker
     if is_recording:
         return
     full_transcript = ""
+    qa_history = []
+    qa_marker = 0
     is_recording = True
     device_index = int(data.get("device_index", 0))
     mics = sc.all_microphones(include_loopback=True)
@@ -314,9 +350,24 @@ def handle_summary():
 
 @socketio.on("clear")
 def handle_clear():
-    global full_transcript
+    global full_transcript, qa_history, qa_marker
     full_transcript = ""
+    qa_history = []
+    qa_marker = 0
     socketio.emit("transcript_chunk", {"text": "", "full": ""})
+
+
+@socketio.on("ask_question")
+def handle_ask_question():
+    """Tombol 'Tanya AI': jawab bagian transkrip yang baru (belum ditanyakan) sejak klik terakhir."""
+    global qa_marker
+    pending = full_transcript[qa_marker:].strip()
+    if not pending:
+        pending = full_transcript.strip()[-1500:]  # fallback: belum ada ucapan baru, pakai ekor transkrip
+    qa_marker = len(full_transcript)
+    if not pending:
+        return
+    threading.Thread(target=handle_question, args=(pending, full_transcript), daemon=True).start()
 
 
 if __name__ == "__main__":

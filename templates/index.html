@@ -128,6 +128,34 @@
   }
   #summary-box .placeholder { color: #4b5563; font-style: italic; }
 
+  /* Tabs (Summary / Jawaban) */
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid #2d3148; margin-bottom: 14px; }
+  .tab-btn {
+    background: transparent;
+    color: #94a3b8;
+    padding: 8px 16px;
+    border-radius: 8px 8px 0 0;
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  .tab-btn.active { color: #a78bfa; box-shadow: inset 0 -2px 0 #a78bfa; }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+
+  #btn-ask { background: #059669; color: #fff; padding: 10px 16px; }
+
+  #qa-list { list-style: none; display: flex; flex-direction: column; gap: 10px; max-height: 420px; overflow-y: auto; }
+  #qa-list .placeholder { color: #4b5563; font-style: italic; font-size: 0.9rem; }
+  .qa-item {
+    background: #0f1117;
+    border: 1px solid #2d3148;
+    border-radius: 8px;
+    padding: 12px 14px;
+  }
+  .qa-item .qa-q { color: #a78bfa; font-weight: 600; font-size: 0.88rem; margin-bottom: 6px; }
+  .qa-item .qa-a { font-size: 0.9rem; line-height: 1.65; white-space: pre-wrap; }
+  .qa-item .qa-time { font-size: 0.7rem; color: #64748b; margin-top: 8px; }
+
   .tag-loopback {
     font-size: 0.7rem;
     background: #065f46;
@@ -161,6 +189,7 @@
   }
   .hi-badge.transcript { background: #1e3a5f; color: #7dd3fc; }
   .hi-badge.summary    { background: #3b2060; color: #d8b4fe; }
+  .hi-badge.qa         { background: #064e3b; color: #6ee7b7; }
   .hi-del {
     padding: 3px 7px;
     background: #3f1515;
@@ -213,12 +242,25 @@
     </div>
   </div>
 
-  <!-- Summary -->
+  <!-- Summary / Q&A -->
   <div class="card">
-    <h2>Summary AI (Gemini)</h2>
-    <button id="btn-summary" style="margin-bottom:12px">✦ Buat Summary</button>
-    <div id="summary-box">
-      <span class="placeholder">Summary akan muncul di sini setelah lo klik "Buat Summary"...</span>
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="summary">Summary</button>
+      <button class="tab-btn" data-tab="qa">Jawaban (Q&amp;A)</button>
+    </div>
+
+    <div id="tab-summary" class="tab-panel active">
+      <button id="btn-summary" style="margin-bottom:12px">✦ Buat Summary</button>
+      <div id="summary-box">
+        <span class="placeholder">Summary akan muncul di sini setelah lo klik "Buat Summary"...</span>
+      </div>
+    </div>
+
+    <div id="tab-qa" class="tab-panel">
+      <button id="btn-ask" style="margin-bottom:12px">✦ Tanya AI (dari transkrip terbaru)</button>
+      <ul id="qa-list">
+        <li class="placeholder">Pencet "Tanya AI" kapan aja — AI bakal jawab bagian transkrip yang belum ditanyakan sejak klik terakhir.</li>
+      </ul>
     </div>
   </div>
 
@@ -255,6 +297,19 @@ const recordProgress = document.getElementById('record-progress');
 const progressFill   = document.getElementById('progress-fill');
 const progressLabel  = document.getElementById('progress-label');
 const btnRefresh    = document.getElementById('btn-refresh-history');
+const qaList        = document.getElementById('qa-list');
+const btnAsk        = document.getElementById('btn-ask');
+const tabBtns       = document.querySelectorAll('.tab-btn');
+
+// ── Tabs ─────────────────────────────────────────────────
+tabBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    tabBtns.forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
 
 // Load devices on page load
 fetch('/devices')
@@ -282,6 +337,7 @@ btnStart.addEventListener('click', () => {
   recordProgress.style.display = 'flex';
   recordProgress.style.flexDirection = 'column';
   recordProgress.style.gap = '8px';
+  qaList.innerHTML = '<li class="placeholder">Pencet "Tanya AI" kapan aja — AI bakal jawab bagian transkrip yang belum ditanyakan sejak klik terakhir.</li>';
 });
 
 btnStop.addEventListener('click', () => {
@@ -302,6 +358,11 @@ btnClear.addEventListener('click', () => {
   socket.emit('clear');
   txBox.innerHTML  = '<span class="placeholder">Transkrip akan muncul di sini secara real-time...</span>';
   sumBox.innerHTML = '<span class="placeholder">Summary akan muncul di sini setelah lo klik "Buat Summary"...</span>';
+  qaList.innerHTML = '<li class="placeholder">Pencet "Tanya AI" kapan aja — AI bakal jawab bagian transkrip yang belum ditanyakan sejak klik terakhir.</li>';
+});
+
+btnAsk.addEventListener('click', () => {
+  socket.emit('ask_question');
 });
 
 socket.on('transcript_chunk', ({ text, full }) => {
@@ -330,6 +391,27 @@ socket.on('session_saved', () => {
   showSaveIndicator();
   loadHistory();
 });
+
+socket.on('qa_result', (entry) => {
+  addQaItem(entry, true);
+});
+
+function addQaItem(entry, prepend) {
+  const placeholder = qaList.querySelector('.placeholder');
+  if (placeholder) placeholder.remove();
+  const li = document.createElement('li');
+  li.className = 'qa-item';
+  li.innerHTML = `
+    <div class="qa-q">❓ ${escHtml(entry.question)}</div>
+    <div class="qa-a">${escHtml(entry.answer).replace(/\n/g, '<br>')}</div>
+    <div class="qa-time">${escHtml(entry.ts || '')}</div>
+  `;
+  if (prepend && qaList.firstChild) {
+    qaList.insertBefore(li, qaList.firstChild);
+  } else {
+    qaList.appendChild(li);
+  }
+}
 
 socket.on('recording_tick', ({ chunk_sec, max_sec }) => {
   const pct = Math.min((chunk_sec / max_sec) * 100, 100);
@@ -369,6 +451,7 @@ function loadHistory() {
           <div class="hi-badges">
             ${s.has_transcript ? '<span class="hi-badge transcript">Transkrip</span>' : ''}
             ${s.has_summary    ? '<span class="hi-badge summary">Summary</span>'    : ''}
+            ${s.has_qa         ? '<span class="hi-badge qa">Q&amp;A</span>'          : ''}
           </div>
           <div class="hi-date">${escHtml(s.created_at)}</div>
           <button class="hi-del" data-id="${s.id}" title="Hapus">✕</button>
@@ -403,6 +486,16 @@ function loadSession(id) {
         sumBox.innerHTML = escHtml(s.summary).replace(/\n/g, '<br>');
       } else {
         sumBox.innerHTML = '<span class="placeholder">Session ini belum punya summary.</span>';
+      }
+      qaList.innerHTML = '';
+      let qaEntries = [];
+      if (s.qa_log) {
+        try { qaEntries = JSON.parse(s.qa_log); } catch (e) { qaEntries = []; }
+      }
+      if (qaEntries.length) {
+        qaEntries.slice().reverse().forEach(entry => addQaItem(entry, false));
+      } else {
+        qaList.innerHTML = '<li class="placeholder">Session ini belum punya riwayat Q&amp;A.</li>';
       }
       statusBar.textContent = `Menampilkan: ${s.title} (${s.created_at})`;
     });
