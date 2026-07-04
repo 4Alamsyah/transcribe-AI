@@ -261,6 +261,7 @@ def handle_question(question, context_text=""):
         prompt = f"""You are helping a candidate who is currently in a live job interview.
 The interviewer's question may be in Indonesian, English, or a mix of both — regardless of the question's language, write your answer in English.
 Give a short draft answer (max 150 words), clear, structured, and confident. Use the previous conversation context if relevant.
+Use simple, everyday English vocabulary (the kind used in normal spoken conversation) — avoid rare, overly formal, or academic words. The answer should sound natural if read out loud in an interview.
 
 Previous conversation context:
 {context_tail}
